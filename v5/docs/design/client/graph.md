@@ -618,7 +618,12 @@ panel, and each is named above the plot. The stretches are as wide as one
 another, whatever number of commits each holds, so that a branch with few is
 as easy to see as one with many: the commits of a stretch with fewer than the
 widest are spread evenly over its width, with blank categories between them.
-The x-axis labels are those Plotly picks. The y-axes, the zoom (GR5) and the
+Only the commits are labelled on the x-axis, as many as legibly fit in the part
+in view: each is labelled if it is far enough from the one labelled before, so
+that a sparse stretch is labelled in full and a dense one every few commits,
+with as wide a gap between labels on one as on the other, and more labels as the
+view is zoomed in. The x-axis has no grid, which would be as dense as the
+commits are, and so look different from one stretch to the next. The y-axes, the zoom (GR5) and the
 tooltips are those of the one chart, so a zoom or a pan applies to every branch,
 and the values of two branches are drawn to the same scale.
 

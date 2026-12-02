@@ -507,6 +507,8 @@ describe('the branch (GR1, GR3, GR14)', () => {
       'c30',
       'c40',
     ])
+    // Only the commits are labelled, those that fit.
+    expect(layout().xaxis?.tickvals).toEqual(['r10', 'r20', 'c10', 'c20', 'c30', 'c40'])
     const [trace] = chart().data as PlotData[]
     expect(trace.x).toEqual(['r10', 'r20', ' ', 'c10', 'c20'])
     expect(trace.y).toEqual([5, 6, null, 1, 2])

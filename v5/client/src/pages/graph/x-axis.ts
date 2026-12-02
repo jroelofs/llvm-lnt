@@ -1,6 +1,7 @@
 import type { Scaffold } from '../../api/scaffold'
 import { branchOptionLabel } from '../../branches'
 import type { Commit } from '../../schema'
+import type { PlotGeometry } from '../../components/chart'
 import type { Gap, Stretch } from './chart'
 
 /** The x-axis of the chart (GR3, GR17): the commits of each branch, one stretch after another. */
@@ -12,6 +13,11 @@ export interface XAxis {
   places: (Commit | null)[]
   /** The category of each place: a commit's value, or a blank for a gap or a filler. */
   values: string[]
+  /**
+   * The commits' categories, when the axis has several stretches, to pick the ones to label from
+   * (see `thinTicks`): the blanks between them leave the axis too few of its own to pick from.
+   */
+  ticks: string[] | undefined
   gaps: Gap[]
   /** The branches' stretches, which are named on the chart when there are several. */
   stretches: Stretch[]
@@ -32,6 +38,7 @@ export function joinScaffolds(scaffolds: readonly Scaffold[]): XAxis {
   const axis: XAxis = {
     places: [],
     values: [],
+    ticks: undefined,
     gaps: [],
     stretches: [],
     stretchAt: [],
@@ -72,5 +79,45 @@ export function joinScaffolds(scaffolds: readonly Scaffold[]): XAxis {
     }
     axis.stretches.push({ label: branchOptionLabel(branch), first, last: axis.places.length - 1 })
   }
+  if (axis.stretches.length > 1) {
+    axis.ticks = axis.places.flatMap((commit) => (commit ? [commit.value] : []))
+  }
   return axis
+}
+
+/** How many pixels a label of the x-axis takes along it: its text, at an angle, is that tall. */
+const LABEL_PIXELS = 24
+
+/** How wide the plot is taken to be before it has been drawn. */
+const ASSUMED_WIDTH = 800
+
+/**
+ * The commits of `axis` to label (GR17), as many as legibly fit in the part of the plot in view,
+ * `geometry`, which is all of it, and `ASSUMED_WIDTH` wide, until the plot has been drawn: those in
+ * view, from the first, each at least as many positions after the one labelled before as takes
+ * `LABEL_PIXELS`. A stretch with few commits is labelled in full, and one with many every few, more
+ * as the view is zoomed in, as wide a gap between labels on one as on the other.
+ */
+export function thinTicks(axis: XAxis, geometry: PlotGeometry | null): string[] {
+  const count = axis.values.length
+  let first = 0
+  let last = count - 1
+  let step = ASSUMED_WIDTH / Math.max(count, 1)
+  if (geometry !== null && count > 1) {
+    const { area, x } = geometry
+    step = (x(count - 1) - x(0)) / (count - 1)
+    first = Math.max(0, Math.ceil((area.left - x(0)) / step))
+    last = Math.min(count - 1, Math.floor((area.left + area.width - x(0)) / step))
+  }
+  const apart = Math.max(1, Math.ceil(LABEL_PIXELS / step))
+  const ticks: string[] = []
+  let labelled = -Infinity
+  for (let i = first; i <= last; i++) {
+    const commit = axis.places[i]
+    if (commit && i - labelled >= apart) {
+      ticks.push(commit.value)
+      labelled = i
+    }
+  }
+  return ticks
 }

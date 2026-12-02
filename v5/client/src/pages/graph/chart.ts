@@ -391,6 +391,12 @@ interface LayoutOptions {
    * above it, and a line runs through the gap after it, but for the last.
    */
   stretches?: Stretch[]
+  /**
+   * The categories of the x-axis to label, if not whichever the axis picks (see `thinTicks`). The
+   * axis then has no grid, which would be as dense as the commits are, and so differ from one
+   * stretch to the next (GR17).
+   */
+  ticks?: string[]
 }
 
 /** A branch's stretch of the x-axis, from the position of its first commit to its last's. */
@@ -465,6 +471,7 @@ export function graphLayout({
   panels,
   shapes = [],
   stretches = [],
+  ticks,
 }: LayoutOptions): Partial<Layout> {
   const axes: Record<string, Partial<LayoutAxis>> = {}
   panels.forEach(({ metric, title }, i) => {
@@ -497,6 +504,14 @@ export function graphLayout({
       ) as unknown as DTickValue,
       ...(commits.length > 0 ? { range: [-0.5, commits.length - 0.5], autorange: false } : {}),
       tickangle: -45,
+      ...(ticks === undefined
+        ? {}
+        : {
+            tickmode: 'array' as const,
+            tickvals: ticks,
+            ticks: 'outside' as const,
+            showgrid: false,
+          }),
       automargin: true,
       // Under the bottom panel, at the bottom of the plot, rather than anchored to the bottom panel's
       // y-axis. Plotly gives the axis a bar to drag it by under its main subplot, the one of the

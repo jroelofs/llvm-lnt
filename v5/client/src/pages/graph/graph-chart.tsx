@@ -50,7 +50,7 @@ import {
 import { PointDetails } from './point-details'
 import { RegressionDetails } from './regression-details'
 import { combineRuns, pointsOf, runSamples, runValues, type Point } from './points'
-import { joinScaffolds } from './x-axis'
+import { joinScaffolds, thinTicks } from './x-axis'
 import { SampleCloud, type Pinned } from './sample-cloud'
 import styles from './graph.module.css'
 
@@ -438,6 +438,13 @@ export function GraphChart({
   // Where the plot draws, to place the points' samples and the details over it, and whether the
   // points have markers, while few enough commits are in view (GR1).
   const { geometry, markers, onDraw } = useMarkers(values.length, revision)
+  // The commits labelled, which depend on how many are in view (GR17). Compared by value, so that
+  // a draw that leaves them as they were is not drawn again.
+  const tickKey = xAxis.ticks === undefined ? '' : thinTicks(xAxis, geometry).join('\0')
+  const ticks = useMemo(
+    () => (xAxis.ticks === undefined ? undefined : tickKey === '' ? [] : tickKey.split('\0')),
+    [xAxis.ticks, tickKey],
+  )
   const [traceStore] = useState(() => new TraceStore())
 
   // Everything drawn, and what each curve is. Each kind is built apart, so that what changes one
@@ -519,8 +526,9 @@ export function GraphChart({
       // The bands first, so that a regression's line at their commit is drawn over them (GR16).
       shapes: [...highlights.map(highlightShape), ...regressionShapes(placed)],
       stretches,
+      ticks,
     })
-  }, [values, stretches, displayValue, revision, panels, placed, highlights])
+  }, [values, stretches, ticks, displayValue, revision, panels, placed, highlights])
   const doubleClickReset = useMemo(() => panelsReset(panels.length), [panels.length])
 
   const [hoveredPoint, setHoveredPoint] = useState<PointKey | null>(null)
