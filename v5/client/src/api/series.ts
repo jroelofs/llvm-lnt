@@ -128,32 +128,35 @@ function fetchTrace(
 }
 
 const NO_MEASUREMENTS: Measurement[] = []
+const NO_BRANCHES: BranchName[] = []
 
 /**
- * The measurements on `branch` of the `selected` tests for each of `metrics`, on each machine of
- * `testsOf`, which gives the tests each machine's list holds for each metric: a test it does not
- * hold is not asked for, since it has no value for the metric there, and the API refuses a request
- * naming a test that does not exist (E9). Nothing is asked for while the branch is not known.
+ * The measurements on each of `branches`, pooled (their commits are on none of the others), of the
+ * `selected` tests for each of `metrics`, on each machine of `testsOf`, which gives the tests each
+ * machine's list holds for each metric: a test it does not hold is not asked for, since it has no
+ * value for the metric there, and the API refuses a request naming a test that does not exist (E9). Nothing is asked for while the branches are not known.
  */
 export function useSeries(
   suite: SuiteRef,
-  branch: BranchName | undefined,
+  branches: readonly BranchName[] | undefined,
   metrics: readonly string[],
   selected: ReadonlySet<string>,
   testsOf: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>,
 ): Series {
+  const asked = branches ?? NO_BRANCHES
   const traces = useMemo(() => {
     const wanted: Trace[] = []
-    if (branch === undefined) return wanted
-    for (const metric of metrics) {
-      for (const [machine, held] of testsOf.get(metric) ?? []) {
-        for (const test of selected) {
-          if (held.has(test)) wanted.push({ branch, metric, machine, test })
+    for (const branch of asked) {
+      for (const metric of metrics) {
+        for (const [machine, held] of testsOf.get(metric) ?? []) {
+          for (const test of selected) {
+            if (held.has(test)) wanted.push({ branch, metric, machine, test })
+          }
         }
       }
     }
     return wanted
-  }, [branch, metrics, testsOf, selected])
+  }, [asked, metrics, testsOf, selected])
   const combine = useCallback((results: TraceResult[]) => combineTraces(traces, results), [traces])
   return useQueries({
     queries: traces.map((trace) => ({
@@ -181,14 +184,21 @@ interface TraceResult {
 const traceKey = (metric: string, machine: string, test: string) =>
   `${metric}\0${machine}\0${test}`
 
-/** The series of `traces`, from the results of their queries, in order. */
+/**
+ * The series of `traces`, from the results of their queries, in order. A test's measurements on
+ * several branches are one list, which is that of the only branch when there is one.
+ */
 function combineTraces(traces: Trace[], results: TraceResult[]): Series {
   const measurements = new Map<string, readonly Measurement[]>()
   const loading = new Set<string>()
   const unsettled = new Set<string>()
   results.forEach(({ data, error, isFetching }, i) => {
     const { metric, machine, test } = traces[i]
-    if (data !== undefined) measurements.set(traceKey(metric, machine, test), data)
+    const key = traceKey(metric, machine, test)
+    if (data !== undefined) {
+      const before = measurements.get(key)
+      measurements.set(key, before === undefined ? data : [...before, ...data])
+    }
     // Until its measurements have arrived, or it has failed and is not being fetched again.
     const pending = isFetching || (data === undefined && error === null)
     if (pending) loading.add(test)

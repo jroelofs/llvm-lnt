@@ -20,7 +20,7 @@ import {
   search,
   settle,
 } from '../../test/page'
-import { optionsIn, pickOption, pickSuite, selectButton } from '../../test/select'
+import { optionsIn, pickOption, pickSuite, selectButton, toggleOptions } from '../../test/select'
 import { server } from '../../test/server'
 import {
   COMMITS,
@@ -427,7 +427,8 @@ describe('the branch (GR1, GR3, GR14)', () => {
     const unbranched = layout().uirevision
     await userEvent.setup().click(selectButton('Branch'))
     expect(optionsIn(screen.getByRole('listbox'))).toEqual(['No branch', 'release/1.x'])
-    await userEvent.setup().click(screen.getByRole('option', { name: 'release/1.x' }))
+    await userEvent.setup().keyboard('{Escape}')
+    await toggleOptions('Branch', ['release/1.x', 'No branch'])
 
     await waitFor(() => expect(traces()).toEqual(['a - m1: r10=5 r20=6']))
     expect(layout().xaxis?.categoryarray).toEqual(['r10', 'r20'])
@@ -445,7 +446,7 @@ describe('the branch (GR1, GR3, GR14)', () => {
 
     // Back to the commits without a branch, which are not asked for again, and reset the zoom.
     const branched = layout().uirevision
-    await pickOption('Branch', 'No branch')
+    await toggleOptions('Branch', ['No branch', 'release/1.x'])
     await waitFor(() => expect(traces()).toEqual(unbranchedTraces))
     expect(layout().uirevision).not.toBe(branched)
     expect(recorded.series).toHaveLength(2)
@@ -479,10 +480,42 @@ describe('the branch (GR1, GR3, GR14)', () => {
     expect(selectButton('Branch')).toHaveTextContent(/^release\/1\.x▾$/)
     await userEvent.setup().click(selectButton('Branch'))
     expect(optionsIn(screen.getByRole('listbox'))).toEqual(['No branch', 'release/1.x default'])
-    await userEvent.setup().click(screen.getByRole('option', { name: 'No branch' }))
+    await userEvent.setup().keyboard('{Escape}')
+    await toggleOptions('Branch', ['No branch', 'release/1.x default'])
 
     await waitFor(() => expect(traces()).toEqual(['a - m1: c10=1 c20=2']))
     expect(currentUrl()).toBe(`${UNNAMED}&test=a&branch=`)
+  })
+
+  it('plots several branches on one chart, a stretch each, set apart by a gap (GR17)', async () => {
+    const recorded = mockWorld(BRANCHED)
+    const url = `${UNNAMED}&test=a&branch=release%2F1.x&branch=`
+    renderPage(url)
+
+    // The stretches are as wide as one another: release/1.x's two commits, spread over as many
+    // categories as the four without a branch have, with a blank between the stretches.
+    await waitFor(() => expect(chart().data).toHaveLength(1))
+    expect(currentUrl()).toBe(url)
+    expect(layout().xaxis?.categoryarray).toEqual([
+      'r10',
+      '\0' + '0',
+      'r20',
+      '\0' + '1',
+      ' ',
+      'c10',
+      'c20',
+      'c30',
+      'c40',
+    ])
+    const [trace] = chart().data as PlotData[]
+    expect(trace.x).toEqual(['r10', 'r20', ' ', 'c10', 'c20'])
+    expect(trace.y).toEqual([5, 6, null, 1, 2])
+    expect(layout().annotations?.map(({ text }) => text)).toEqual([
+      '<b>release/1.x</b>',
+      '<b>No branch</b>',
+    ])
+    expect(branchesOf(seriesIn(recorded)).sort()).toEqual(['has_branch=false', 'release/1.x'])
+    expect(selectButton('Branch')).toHaveTextContent(/^No branch, release\/1\.x▾$/)
   })
 
   it("falls back to the first branch listed when the schema's default is not listed", async () => {

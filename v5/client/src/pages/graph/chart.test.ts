@@ -12,6 +12,7 @@ import {
   panelAxes,
   panelTitle,
   plotlyTrace,
+  POINT_INDEX,
   regressionMarkers,
   regressionShapes,
   withEmphasis,
@@ -379,5 +380,69 @@ describe('the highlighted commits (GR16)', () => {
       cliponaxis: false,
       marker: { color: '#aaaaaa', symbol: 'circle-open', line: { width: 2 } },
     })
+  })
+})
+
+describe('the gaps between branches (GR17)', () => {
+  const point = (commit: string, position: number, value: number) => ({
+    commit,
+    position,
+    value,
+    runs: 1,
+  })
+  const trace = (points: ReturnType<typeof point>[]) =>
+    ({
+      metric: SECONDS,
+      panel: 0,
+      test: 't',
+      machine: 'm',
+      machineLabel: 'm',
+      machineIndex: 0,
+      color: '#000',
+      points,
+    }) as Trace
+
+  it('breaks the line of a trace at the gap between two of its points', () => {
+    const drawn = plotlyTrace(
+      trace([point('a', 0, 1), point('b', 1, 2), point('c', 3, 3), point('d', 4, 4)]),
+      display,
+      [{ position: 2, value: ' ' }],
+    )
+    expect(drawn.x).toEqual(['a', 'b', ' ', 'c', 'd'])
+    expect(drawn.y).toEqual([1, 2, null, 3, 4])
+    // Each point says which it is, however many gaps precede it.
+    expect(drawn.customdata?.map((data) => (data as unknown[])[POINT_INDEX])).toEqual([
+      0,
+      1,
+      undefined,
+      2,
+      3,
+    ])
+  })
+
+  it('leaves a trace within one stretch whole', () => {
+    const drawn = plotlyTrace(trace([point('a', 0, 1), point('b', 2, 2)]), display, [
+      { position: 3, value: ' ' },
+    ])
+    expect(drawn.x).toEqual(['a', 'b'])
+  })
+
+  it('names each stretch above the plot and marks the gap between them', () => {
+    const layout = graphLayout({
+      commits: ['a', ' ', 'b'],
+      displayValue: display,
+      revision: 'r',
+      panels: [panel('x')],
+      stretches: [
+        { label: 'main', first: 0, last: 0, gapAfter: ' ' },
+        { label: 'dev', first: 2, last: 2 },
+      ],
+    })
+    expect(layout.annotations?.map(({ text, x }) => [text, x])).toEqual([
+      ['<b>main</b>', 0],
+      ['<b>dev</b>', 2],
+    ])
+    expect(layout.shapes).toHaveLength(1)
+    expect(layout.shapes?.[0]).toMatchObject({ x0: ' ', x1: ' ' })
   })
 })

@@ -3,7 +3,16 @@
  * apart from the chart that draws it.
  */
 
-import type { Data, DTickValue, Layout, LayoutAxis, PlotData, Shape, YAxisName } from 'plotly.js'
+import type {
+  Annotations,
+  Data,
+  DTickValue,
+  Layout,
+  LayoutAxis,
+  PlotData,
+  Shape,
+  YAxisName,
+} from 'plotly.js'
 import type { BranchName } from '../../api/commits'
 import { markerOf, MAX_DISPLAYED_MARKERS } from '../../chart-markers'
 import { noDataAnnotations } from '../../components/plot-annotations'
@@ -72,21 +81,39 @@ export type DisplayValue = (commit: string) => string
 export function plotlyTrace(
   { metric, test, machineLabel, machineIndex, color, points }: Trace,
   displayValue: DisplayValue,
+  gaps: readonly Gap[] = [],
 ): Partial<PlotData> {
   const escapedTest = escapeHtml(test)
   const escapedMachine = escapeHtml(machineLabel)
-  return {
-    type: 'scatter',
-    name: `${escapedTest} - ${escapedMachine}`,
-    x: points.map((point) => point.commit),
-    y: points.map((point) => point.value),
-    customdata: points.map((point) => [
+  // The line breaks at a point with no value in the first gap between two points, which is no
+  // point of the trace: a click finds a point by its index in its customdata (`POINT_INDEX`).
+  const x: string[] = []
+  const y: (number | null)[] = []
+  const customdata: (string | number)[][] = []
+  points.forEach((point, i) => {
+    const gap = i === 0 ? undefined : gapBetween(points[i - 1].position, point.position, gaps)
+    if (gap) {
+      x.push(gap.value)
+      y.push(null)
+      customdata.push([])
+    }
+    x.push(point.commit)
+    y.push(point.value)
+    customdata.push([
       escapeHtml(displayValue(point.commit)),
       labelledValue(point.value, metric),
       plural(point.runs, 'run'),
       escapedTest,
       escapedMachine,
-    ]),
+      i,
+    ])
+  })
+  return {
+    type: 'scatter',
+    name: `${escapedTest} - ${escapedMachine}`,
+    x,
+    y,
+    customdata,
     hovertemplate:
       '<b>%{customdata[3]}</b><br>Machine: %{customdata[4]}<br>' +
       'Commit: %{customdata[0]}<br>%{customdata[1]} (%{customdata[2]})<br>' +
@@ -99,6 +126,21 @@ export function plotlyTrace(
       maxdisplayed: MAX_DISPLAYED_MARKERS,
     },
   }
+}
+
+/** A category of the x-axis between two branches' commits, which has no commit: the line breaks. */
+export interface Gap {
+  /** Its place on the x-axis, and its category, which is blank. */
+  position: number
+  value: string
+}
+
+/** Where a point's customdata holds the point's index among its trace's points. */
+export const POINT_INDEX = 5
+
+/** The first of `gaps` between the positions `from` and `to`, if any. */
+function gapBetween(from: number, to: number, gaps: readonly Gap[]): Gap | undefined {
+  return gaps.find(({ position }) => from < position && position < to)
 }
 
 /**
@@ -344,6 +386,55 @@ interface LayoutOptions {
   panels: PanelLayout[]
   /** The highlighted commits' bands and the regressions' lines (GR15, GR16). */
   shapes?: Partial<Shape>[]
+  /**
+   * The branches' stretches of the x-axis, when it holds those of several (GR17): each is named
+   * above it, and a line runs through the gap after it, but for the last.
+   */
+  stretches?: Stretch[]
+}
+
+/** A branch's stretch of the x-axis, from the position of its first commit to its last's. */
+export interface Stretch {
+  label: string
+  first: number
+  last: number
+  /** The category of the gap after it, if another follows. */
+  gapAfter?: string
+}
+
+/** The lines through the gaps between `stretches`, across every panel (GR17). */
+function stretchShapes(stretches: readonly Stretch[]): Partial<Shape>[] {
+  return stretches.flatMap(({ gapAfter }): Partial<Shape>[] =>
+    gapAfter === undefined
+      ? []
+      : [
+          {
+            type: 'line',
+            xref: 'x',
+            yref: 'paper',
+            x0: gapAfter,
+            x1: gapAfter,
+            y0: 0,
+            y1: 1,
+            layer: 'below',
+            line: { color: '#9ca3af', width: 1, dash: 'dot' },
+          },
+        ],
+  )
+}
+
+/** The names of `stretches` above the plot, each centered over its own (GR17). */
+function stretchLabels(stretches: readonly Stretch[]): Partial<Annotations>[] {
+  return stretches.map(({ label, first, last }) => ({
+    xref: 'x',
+    // The middle of the stretch, as a position on the category axis.
+    x: (first + last) / 2,
+    yref: 'paper',
+    y: 1,
+    yanchor: 'bottom',
+    text: `<b>${escapeHtml(label)}</b>`,
+    showarrow: false,
+  }))
 }
 
 /** The space between two panels, as a fraction of the height of the plot. */
@@ -373,6 +464,7 @@ export function graphLayout({
   revision,
   panels,
   shapes = [],
+  stretches = [],
 }: LayoutOptions): Partial<Layout> {
   const axes: Record<string, Partial<LayoutAxis>> = {}
   panels.forEach(({ metric, title }, i) => {
@@ -392,7 +484,8 @@ export function graphLayout({
     axes[layoutAxis(markers)] = overlayAxis(values)
   })
   return {
-    margin: { t: 10, r: 20, b: 120, l: 70 },
+    // Room above the plot for the names of the branches' stretches, when there are several.
+    margin: { t: stretches.length > 1 ? 30 : 10, r: 20, b: 120, l: 70 },
     xaxis: {
       type: 'category',
       categoryorder: 'array',
@@ -416,15 +509,18 @@ export function graphLayout({
     ...axes,
     // The axis of the baselines' lines, which span the plot whatever its zoom, and is not shown.
     xaxis2: overlayAxis('x'),
-    shapes,
+    shapes: [...shapes, ...(stretches.length > 1 ? stretchShapes(stretches) : [])],
     showlegend: false,
     hovermode: 'closest',
     hoverdistance: 8,
     uirevision: revision,
-    annotations: panels.flatMap(({ empty }, i) => {
-      const [bottom, top] = panelDomain(i, panels.length)
-      return noDataAnnotations(empty, (bottom + top) / 2)
-    }),
+    annotations: [
+      ...panels.flatMap(({ empty }, i) => {
+        const [bottom, top] = panelDomain(i, panels.length)
+        return noDataAnnotations(empty, (bottom + top) / 2)
+      }),
+      ...(stretches.length > 1 ? stretchLabels(stretches) : []),
+    ],
   }
 }
 

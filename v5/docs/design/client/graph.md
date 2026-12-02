@@ -22,23 +22,25 @@ several metrics at once, each in a panel of its own.
   baseline names its own suite. When the page is loaded with `project=` and
   `suite=` in the URL, the dropdown is pre-selected.
 
-- **Branch selector**: A dropdown after the suite selector, over the suite's
-  branches (see AR25). The chart plots one branch at a time, since the ordinals
-  of different branches are unrelated (see D1): the x-axis (GR3) and the traces
-  (GR2) hold the commits of that branch alone. The selector is always there.
+- **Branch selector**: A dropdown of checkboxes after the suite selector, over
+  the suite's branches (see AR25). The ordinals of different branches are
+  unrelated (see D1), so a chart plots one branch alone: its x-axis (GR3) and
+  its traces (GR2) hold the commits of that branch. Checking several branches
+  plots them on the same chart, one stretch of the x-axis each (GR17), which
+  compares them on the same y-axes. At least one branch stays checked. The selector is always there.
   Until a suite is selected, it says to select a branch; while the suite's
-  branches are being listed, it says so; once they are, it shows the branch
+  branches are being listed, it says so; once they are, it shows the branches
   plotted. For a suite whose list holds no named branch, it shows "No branch",
   disabled, and says why on hover and to assistive technology, as it does when
   the branches could not be listed. Without a branch in the URL (GR14), or once
   one that the list does not hold is dropped (see AR2 "State"), the page plots
   the suite's default branch (AR25). Once the branches are listed, the page
-  writes the branch it plots to the URL, whether or not it is the default, so
+  writes the branches it plots to the URL, whether or not it is the default, so
   that the URL keeps showing it if the default changes: a missing `branch` only
   matters when the page is loaded. A suite with no commit with an ordinal lists
   no branch, and keeps none in the URL. Nothing is plotted until the branches are
   listed, which the page does anew each time it is opened, rather than
-  trusting a list fetched before. Changing the branch keeps everything else:
+  trusting a list fetched before. Changing the branches keeps everything else:
   the machines, the metrics, the selected tests, the baselines and the
   highlighted commits.
 
@@ -500,8 +502,9 @@ Baseline lines (GR9), regression annotations (GR15) and the highlighted commits
 
 `?project={p}&suite={s}&branch={name}&machine={name}&machine={name2}&metric={name}&metric={name2}&test_filter={text}&test_filter_regex=true&test={name}&test={name2}&run_agg={fn}&sample_agg={fn}&regressions={mode}&baseline={project}/{suite}/{machine}/{commit}&baseline={project2}/{suite2}/{machine2}/{commit2}&highlight={commit}&highlight={commit2}`
 
-`branch` names the branch plotted (GR1), and is empty for the commits without a
-branch, since a branch name never is (see E3). Without it, the page plots the
+`branch` is repeated once per branch plotted, in the order of their stretches
+of the x-axis (GR17), and is empty for the commits without a branch, since a branch name never
+is (see E3). Without it, the page plots the
 suite's default branch (AR25). A link to the page about a commit, such as
 Regression Detail's (DT4) and Compare's (CP3), or from a page showing a branch,
 such as a Dashboard card's (DA2), names the branch when it knows it, empty or
@@ -603,3 +606,32 @@ commits change only through their chips, a point's details (GR11), or a suite
 change (GR1). If the URL names a commit twice, it is highlighted once. If it
 names more than 10 commits, which the page never does itself, only the first 10
 are highlighted.
+
+### GR17: Multiple Branches
+
+With several branches plotted, the x-axis (GR3) is one stretch per branch, in
+the order of the `branch` values in the URL (GR14), each holding that branch's
+commits in ordinal order, as for a single branch. Since the ordinals of
+different branches are unrelated (see D1), the stretches are only set side by
+side: a blank category separates two, with a dotted line through it across every
+panel, and each is named above the plot. The stretches are as wide as one
+another, whatever number of commits each holds, so that a branch with few is
+as easy to see as one with many: the commits of a stretch with fewer than the
+widest are spread evenly over its width, with blank categories between them.
+The x-axis labels are those Plotly picks. The y-axes, the zoom (GR5) and the
+tooltips are those of the one chart, so a zoom or a pan applies to every branch,
+and the values of two branches are drawn to the same scale.
+
+A trace draws a test on a machine across all the stretches, its line broken at
+each gap: it is not joined from the last commit of one branch to the first of the
+next. A point's details (GR11) name its own commit, and a commit's previous one,
+which they compare it with, is the one before it in its own stretch: the first of
+a stretch has none. Each branch's scaffold and measurements are fetched for that
+branch alone, and not again for a branch plotted before (GR8). A machine's
+points are drawn once its commits are listed on every branch plotted, so that the
+x-axis does not change under them as the others arrive.
+
+The highlighted commits (GR16) are drawn in the stretch of their branch, the
+regressions (GR15) at their commits', and the baselines (GR9) across the whole
+chart. The test table (GR6) lists the tests of every branch. With a single branch
+the chart has no gap and no names above it.

@@ -9,7 +9,7 @@ import {
 import { useBranches, type BranchName } from '../../api/commits'
 import { hasMachine, useMachineLabels, useMachineList } from '../../api/machines'
 import { useMarkedRegressions } from '../../api/regressions'
-import { useScaffold } from '../../api/scaffold'
+import { useScaffolds } from '../../api/scaffold'
 import { forgetGraphData, useSeries } from '../../api/series'
 import {
   findSuite,
@@ -25,10 +25,11 @@ import { useTestNames } from '../../api/tests'
 import {
   branchKey,
   branchOfKey,
+  branchOptionLabel,
   branchOptions,
   defaultBranch,
   hasNamedBranch,
-  shownBranch,
+  shownBranches,
 } from '../../branches'
 import { ChipList } from '../../components/chip-list'
 import { storeCommitLookup, suggestionOf } from '../../components/commit-lookup'
@@ -46,7 +47,6 @@ import {
   booleanParam,
   enumParam,
   listParam,
-  optionalStringParam,
   stringParam,
   type Param,
   trimmedStringParam,
@@ -54,6 +54,7 @@ import {
   useUrlState,
   useVisitKey,
 } from '../../url-state'
+import { sameElements } from '../../same-elements'
 import { ValueStore } from '../../value-store'
 import { BaselinePanel } from './baseline-panel'
 import {
@@ -104,10 +105,10 @@ const PARAMS = {
   project: stringParam(),
   suite: stringParam(),
   /**
-   * The branch plotted (GR14), as its selector's value (`branchKey`): its name, or empty for the
-   * commits without a branch. Null, unlike a `BranchName`, leaves it out, for the suite's default.
+   * The branches plotted, side by side (GR14, GR17), as their selector's values (`branchKey`): each
+   * a name, or empty for the commits without a branch. None leaves it out, for the suite's default.
    */
-  branch: optionalStringParam(),
+  branch: listParam(),
   /** The machines, in the order of their chips. */
   machine: listParam(),
   /** The metrics, in the order of the chart's panels (GR1). */
@@ -124,7 +125,7 @@ const PARAMS = {
 
 /** What a suite change clears, since it does not apply to another suite (GR1). */
 const IN_SUITE = {
-  branch: null as string | null,
+  branch: [] as string[],
   machine: [] as string[],
   metric: [] as string[],
   test: [] as string[],
@@ -194,27 +195,31 @@ function GraphPage() {
     () => update({ metric: metricNames }),
   )
 
-  // The branch plotted, once the suite's branches are known: nothing is plotted until then, since
+  // The branches plotted, once the suite's branches are known: nothing is plotted until then, since
   // the URL's could be dropped (GR1). Known once listed since the page was opened, rather than from
   // a list cached before, which may lack a branch that a link leads to, such as one whose first
   // commit has just been given an ordinal. Listing them again later leaves the chart as it is.
   const branchList = useBranches(suite, schema !== undefined)
   const branches = branchList.isFetchedAfterMount ? branchList.data : undefined
-  const asked = settings.branch === null ? undefined : branchOfKey(settings.branch)
+  const asked = useMemo(() => settings.branch.map(branchOfKey), [settings.branch])
   const defaultName = schema?.default_branch ?? null
   const plotted = (list: BranchName[]) =>
-    shownBranch(list, asked, defaultBranch(list, defaultName))
-  const branch = branches && plotted(branches)
-  // Once listed, the branch plotted is written to the URL, the default too, which a branch the list
-  // does not hold gives way to. A suite without commits with an ordinal lists none, and keeps none
-  // (GR1). Not while the suites are listed again, whose schema may name another default.
-  const write = (list: BranchName[]) => (list.length === 0 ? null : branchKey(plotted(list)))
+    shownBranches(list, asked, defaultBranch(list, defaultName))
+  const shown = useMemo(
+    () => branches && plotted(branches),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [branches, asked, defaultName],
+  )
+  // Once listed, the branches plotted are written to the URL, the default too, which a branch the
+  // list does not hold gives way to. A suite without commits with an ordinal lists none, and keeps
+  // none (GR1). Not while the suites are listed again, whose schema may name another default.
+  const write = (list: BranchName[]) => (list.length === 0 ? [] : plotted(list).map(branchKey))
   useDropUnusable(
     {
       data: branches,
       isSuccess: branchList.isSuccess && branches !== undefined && !suites.isFetching,
     },
-    (list) => settings.branch === write(list),
+    (list) => sameElements(settings.branch, write(list)),
     () => update({ branch: write(branches!) }),
   )
   // Why the branch selector offers nothing to pick, when that is worth saying (GR1).
@@ -268,8 +273,9 @@ function GraphPage() {
     if (shared || known) update({ test: shared ? sorted : [] })
   }, [sorted, shared, known, update])
 
-  const series = useSeries(suite, branch, metricNames, selected, tests.byMetric)
-  const scaffold = useScaffold(suite, branch, machines)
+  const series = useSeries(suite, shown, metricNames, selected, tests.byMetric)
+  const scaffolds = useScaffolds(suite, shown, machines)
+  const scaffoldFailures = scaffolds.flatMap((scaffold) => scaffold.failures)
 
   // The baselines (GR9), those of the URL that are unusable dropped (AR2 "State").
   const baselines = useBaselines(
@@ -317,7 +323,7 @@ function GraphPage() {
     (schema !== undefined && settings.machine.length > 0 && listed === undefined)
   // Whether the branch plotted is still being found, which the chart's panels cannot be said to be
   // empty until, unlike the test table, whose tests are those of every branch.
-  const branchPending = schema !== undefined && branch === undefined
+  const branchPending = schema !== undefined && shown === undefined
   // What the branch selector shows while it shows no branch (GR1).
   let branchPlaceholder = 'No branch'
   if (schema === undefined) {
@@ -349,12 +355,9 @@ function GraphPage() {
   // gives it.
   const { highlight } = settings
   const onAxis = useMemo(
-    () => new Map(scaffold.commits.map((commit) => [commit.value, commit])),
-    [scaffold.commits],
-  )
-  const drawnHighlights = useMemo(
-    () => highlight.filter((value) => onAxis.has(value)),
-    [highlight, onAxis],
+    () =>
+      new Map(scaffolds.flatMap(({ commits }) => commits.map((commit) => [commit.value, commit]))),
+    [scaffolds],
   )
   const shownHighlight = (value: string) =>
     schema === undefined ? value : displayValueOf(value, onAxis, schema)
@@ -406,15 +409,16 @@ function GraphPage() {
             placeholder="-- Select suite --"
             onChange={(key) => chooseSuite(suiteOfFullName(key))}
           />
-          <Select
+          <TreeSelect
             label="Branch"
             options={branchChoices}
             // The branch plotted, once known, and until then, what stands for it.
-            value={branch === undefined ? null : branchKey(branch)}
+            value={shown?.map(branchKey) ?? NO_NAMES}
             placeholder={branchPlaceholder}
-            onChange={(key) => update({ branch: key })}
+            // At least one branch stays plotted, so that unchecking the last changes nothing.
+            onChange={(keys) => keys.length > 0 && update({ branch: keys })}
             isDisabled={!branches || !hasNamedBranch(branches)}
-            title={unpickable}
+            title={unpickable ?? (shown && shown.length > 1 ? shown.map(branchOptionLabel).join(', ') : undefined)}
           />
           <MachineChips
             // Once the machines are known, only those that exist, as the chart marks them.
@@ -516,7 +520,7 @@ function GraphPage() {
           onRetry={tests.retry}
         />
       )}
-      {scaffold.failures.map(({ machine, error, retry }) => (
+      {scaffoldFailures.map(({ machine, error, retry }) => (
         <ErrorMessage
           key={machine}
           context={`The commits of ${labelOfMachine(machine)} could not be listed`}
@@ -551,17 +555,20 @@ function GraphPage() {
         machines={machines}
         labelOfMachine={labelOfMachine}
         selected={sorted}
-        scaffold={scaffold}
+        scaffolds={scaffolds}
         series={series}
         sampleAgg={settings.sample_agg}
         runAgg={settings.run_agg}
         settled={
-          !checking && !branchPending && !scaffold.pending && scaffold.failures.length === 0
+          !checking &&
+          !branchPending &&
+          !scaffolds.some((scaffold) => scaffold.pending) &&
+          scaffoldFailures.length === 0
         }
         unlisted={unlisted}
         baselines={baselines.states}
         regressions={regressions.regressions}
-        highlights={drawnHighlights}
+        highlights={highlight}
         highlightsFull={highlight.length < HIGHLIGHT_LIMIT.count ? undefined : HIGHLIGHT_LIMIT.why}
         onHighlight={toggleHighlight}
         isBaseline={isBaseline}
@@ -569,7 +576,7 @@ function GraphPage() {
         emphasis={emphasis}
         hovered={hovered}
         closeOn={[
-          branch,
+          shown?.map(branchKey).join('\0'),
           sorted,
           machines.join('\0'),
           metricNames.join('\0'),

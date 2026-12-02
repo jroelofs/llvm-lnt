@@ -34,7 +34,7 @@ import {
   search,
   settle,
 } from '../../test/page'
-import { pickOption, pickSuite, selectButton } from '../../test/select'
+import { pickOption, pickSuite, selectButton, toggleOptions } from '../../test/select'
 import { server } from '../../test/server'
 import {
   COMMITS,
@@ -644,7 +644,7 @@ describe('the point details (GR11)', () => {
     draw()
     click('a - m1', 1)
 
-    await pickOption('Branch', 'release/1.x')
+    await toggleOptions('Branch', ['release/1.x', 'No branch'])
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })

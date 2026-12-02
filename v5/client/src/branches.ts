@@ -28,6 +28,20 @@ export function shownBranch(
   return named !== undefined && branches.includes(named) ? named : fallback
 }
 
+/**
+ * The branches shown, given the suite's `branches`, its default branch `fallback`, and the branches
+ * asked for, `named`: those the list holds, each once, in the order asked, and the default alone if
+ * the list holds none of them.
+ */
+export function shownBranches(
+  branches: readonly BranchName[],
+  named: readonly BranchName[],
+  fallback: BranchName,
+): BranchName[] {
+  const held = [...new Set(named)].filter((name) => branches.includes(name))
+  return held.length > 0 ? held : [fallback]
+}
+
 /** Whether `branches` holds a named branch, which a branch dropdown is there to pick. */
 export function hasNamedBranch(branches: readonly BranchName[]): boolean {
   return branches.some((name) => name !== null)

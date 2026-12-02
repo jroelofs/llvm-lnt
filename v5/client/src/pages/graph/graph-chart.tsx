@@ -41,6 +41,8 @@ import {
   type BaselineLine,
   type Circled,
   type DisplayValue,
+  type Gap,
+  POINT_INDEX,
   type PlacedRegression,
   type RegressionMark,
   type Trace,
@@ -48,6 +50,7 @@ import {
 import { PointDetails } from './point-details'
 import { RegressionDetails } from './regression-details'
 import { combineRuns, pointsOf, runSamples, runValues, type Point } from './points'
+import { joinScaffolds } from './x-axis'
 import { SampleCloud, type Pinned } from './sample-cloud'
 import styles from './graph.module.css'
 
@@ -61,7 +64,8 @@ interface Props {
   labelOfMachine: MachineLabels
   /** The tests selected, in order. */
   selected: readonly string[]
-  scaffold: Scaffold
+  /** The scaffold of each branch plotted, side by side on the x-axis in this order (GR17). */
+  scaffolds: readonly Scaffold[]
   series: Series
   sampleAgg: Aggregation
   runAgg: Aggregation
@@ -75,7 +79,7 @@ interface Props {
   baselines: BaselineState[]
   /** The regressions to mark (GR15). */
   regressions: MarkedRegression[]
-  /** The highlighted commits on the x-axis (GR16). */
+  /** The highlighted commits (GR16), of which those on the x-axis are drawn. */
   highlights: readonly string[]
   /** Why no other commit can be highlighted, if as many are as can be (GR16). */
   highlightsFull: string | undefined
@@ -174,10 +178,12 @@ interface BuiltTrace {
 class TraceStore {
   private built = new Map<string, BuiltTrace>()
   private displayValue: DisplayValue | null = null
+  private gaps: readonly Gap[] = []
 
-  build(traces: Trace[], displayValue: DisplayValue): Partial<PlotData>[] {
-    if (displayValue !== this.displayValue) this.built.clear()
+  build(traces: Trace[], displayValue: DisplayValue, gaps: readonly Gap[]): Partial<PlotData>[] {
+    if (displayValue !== this.displayValue || gaps !== this.gaps) this.built.clear()
     this.displayValue = displayValue
+    this.gaps = gaps
     const kept = new Map<string, BuiltTrace>()
     const data = traces.map((trace) => {
       // By test, which gives the trace's colour too (GR1).
@@ -190,7 +196,7 @@ class TraceStore {
         known.machineIndex === machineIndex &&
         known.machineLabel === machineLabel
           ? known
-          : { metric, points, machineIndex, machineLabel, data: plotlyTrace(trace, displayValue) }
+          : { metric, points, machineIndex, machineLabel, data: plotlyTrace(trace, displayValue, gaps) }
       kept.set(key, entry)
       return entry.data
     })
@@ -266,7 +272,8 @@ function panelGeometry(geometry: PlotGeometry, panel: number): PlotGeometry | nu
 }
 
 /**
- * The chart of the Graph page (GR1): a panel per metric, stacked, each with a trace per selected
+ * The chart of the Graph page (GR1) of one branch, which the page draws side by side with those of
+ * the others (GR17): a panel per metric, stacked, each with a trace per selected
  * test and machine, on the commits of the machines' scaffolds (GR3), drawn once a machine's
  * scaffold has arrived; the highlighted commits' bands (GR16) and the regressions' lines (GR15)
  * under them, and the baselines' lines (GR9), the highlighted commits' circles and the regressions'
@@ -279,7 +286,7 @@ export function GraphChart({
   machines,
   labelOfMachine,
   selected,
-  scaffold,
+  scaffolds,
   series: latest,
   sampleAgg,
   runAgg,
@@ -287,7 +294,7 @@ export function GraphChart({
   unlisted,
   baselines,
   regressions,
-  highlights,
+  highlights: highlighted,
   highlightsFull,
   onHighlight,
   isBaseline,
@@ -296,23 +303,41 @@ export function GraphChart({
   hovered,
   closeOn,
 }: Props) {
-  const { commits, listed } = scaffold
+  const xAxis = useMemo(() => joinScaffolds(scaffolds), [scaffolds])
+  const { places, values, gaps, stretches } = xAxis
+  // The machines whose commits are listed on every branch: the others' commits have no position on
+  // some stretch yet.
+  const listed = useMemo(
+    () =>
+      new Set(
+        [...(scaffolds[0]?.listed ?? [])].filter((machine) =>
+          scaffolds.every((scaffold) => scaffold.listed.has(machine)),
+        ),
+      ),
+    [scaffolds],
+  )
   const series = useThrottled(
     latest,
     [schema?.name, ...metrics.map((metric) => metric.name)].join('\0'),
     latest.loading.size > 0,
     REDRAW_INTERVAL_MS,
   )
-  const positions = useMemo(() => new Map(commits.map((commit, i) => [commit.value, i])), [commits])
+  const positions = useMemo(
+    () => new Map(values.flatMap((value, i): [string, number][] => (places[i] ? [[value, i]] : []))),
+    [values, places],
+  )
+  const highlights = useMemo(
+    () => highlighted.filter((value) => positions.has(value)),
+    [highlighted, positions],
+  )
   const displayValue = useMemo(() => {
     const shown = new Map(
-      commits.map((commit) => [
-        commit.value,
-        schema ? commitDisplayValue(commit, schema) : commit.value,
-      ]),
+      places.flatMap((commit): [string, string][] =>
+        commit ? [[commit.value, schema ? commitDisplayValue(commit, schema) : commit.value]] : [],
+      ),
     )
     return (value: string) => shown.get(value) ?? value
-  }, [commits, schema])
+  }, [places, schema])
 
   const traces = useMemo(() => {
     const drawn: Trace[] = []
@@ -407,19 +432,19 @@ export function GraphChart({
   // What the x-axis is made of: a change resets the zoom (GR5), even to a scaffold already listed,
   // such as that of a branch plotted before.
   const revision = JSON.stringify([
-    scaffold.branch ?? null,
+    scaffolds.map((scaffold) => scaffold.branch),
     ...machines.filter((machine) => listed.has(machine)),
   ])
   // Where the plot draws, to place the points' samples and the details over it, and whether the
   // points have markers, while few enough commits are in view (GR1).
-  const { geometry, markers, onDraw } = useMarkers(commits.length, revision)
+  const { geometry, markers, onDraw } = useMarkers(values.length, revision)
   const [traceStore] = useState(() => new TraceStore())
 
   // Everything drawn, and what each curve is. Each kind is built apart, so that what changes one
   // does not build the others again: the traces' points are many.
   const built = useMemo(
-    () => traceStore.build(traces, displayValue),
-    [traceStore, traces, displayValue],
+    () => traceStore.build(traces, displayValue, gaps),
+    [traceStore, traces, displayValue, gaps],
   )
   const traceData = useMemo(
     () =>
@@ -486,7 +511,6 @@ export function GraphChart({
     }))
   }, [metrics, traces, settled, unsettled])
   const layout = useMemo(() => {
-    const values = commits.map((commit) => commit.value)
     return graphLayout({
       commits: values,
       displayValue,
@@ -494,8 +518,9 @@ export function GraphChart({
       panels,
       // The bands first, so that a regression's line at their commit is drawn over them (GR16).
       shapes: [...highlights.map(highlightShape), ...regressionShapes(placed)],
+      stretches,
     })
-  }, [commits, displayValue, revision, panels, placed, highlights])
+  }, [values, stretches, displayValue, revision, panels, placed, highlights])
   const doubleClickReset = useMemo(() => panelsReset(panels.length), [panels.length])
 
   const [hoveredPoint, setHoveredPoint] = useState<PointKey | null>(null)
@@ -509,10 +534,21 @@ export function GraphChart({
     setOpen(null)
   }
 
+  // The commit before a point on its trace, if it is on the same branch (GR11): the commits of
+  // another branch are no earlier ones.
+  const previousOf = (trace: Trace, index: number) => {
+    if (index === 0) return null
+    const before = trace.points[index - 1].position
+    return xAxis.stretchAt[before] === xAxis.stretchAt[trace.points[index].position]
+      ? places[before]
+      : null
+  }
   const curveAt = (event: PlotMouseEvent) => {
     const point = event.points[0]
     const curve = point && shown.curveOf.get(point.data)
-    return curve && { curve, index: point.pointNumber }
+    // A trace's line breaks at a gap, which is no point of its own: its points say which they are.
+    const own = (point?.customdata as unknown as unknown[] | undefined)?.[POINT_INDEX]
+    return curve && { curve, index: typeof own === 'number' ? own : point.pointNumber }
   }
   const pointOf = (trace: Trace, index: number): PointKey => {
     const { metric, machine, test } = trace
@@ -614,9 +650,9 @@ export function GraphChart({
             machineLabel={trace.machineLabel}
             test={trace.test}
             point={point}
-            commit={commits[point.position]}
+            commit={places[point.position]!}
             runs={runsOf(samples)}
-            previous={index > 0 ? commits[trace.points[index - 1].position] : null}
+            previous={previousOf(trace, index)}
             sampleAgg={sampleAgg}
             runAgg={runAgg}
             highlighted={highlights.includes(point.commit)}
@@ -643,7 +679,7 @@ export function GraphChart({
             regression={
               placed.find((placed) => placed.uuid === uuid && placed.metric === metric)!
             }
-            commit={commits[position]}
+            commit={places[position]!}
             tests={tests}
             // Below the marker, at the top of its panel, rather than above the panel.
             at={{ x, y, side: sideOf(x), align: 'start' }}
